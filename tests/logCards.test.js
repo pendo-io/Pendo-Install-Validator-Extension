@@ -234,3 +234,37 @@ describe('logCards — logsCardMeta line counts', () => {
     expect(doc.getElementById('logsCardMeta').textContent).toBe('')
   })
 })
+
+describe('clipboard — copy filtered logs', () => {
+  it('uses execCommand when Permissions Policy denies clipboard-write', async () => {
+    const win = bootPanel()
+    const doc = win.document
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    win.navigator.clipboard = { writeText }
+    doc.featurePolicy = { allowsFeature: () => false }
+    doc.execCommand = vi.fn().mockReturnValue(true)
+    win.__pendoValidateApplyFixture(minimalValidationResult({
+      captured: [{ level: 'info', text: 'hello' }],
+    }))
+    doc.getElementById('copyLogs').click()
+    await vi.waitFor(() => {
+      expect(doc.execCommand).toHaveBeenCalledWith('copy')
+    })
+    expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('uses clipboard API when Permissions Policy allows clipboard-write', async () => {
+    const win = bootPanel()
+    const doc = win.document
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    win.navigator.clipboard = { writeText }
+    doc.featurePolicy = { allowsFeature: (name) => name === 'clipboard-write' }
+    win.__pendoValidateApplyFixture(minimalValidationResult({
+      captured: [{ level: 'info', text: 'hello' }],
+    }))
+    doc.getElementById('copyLogs').click()
+    await vi.waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('[info] hello')
+    })
+  })
+})

@@ -3466,11 +3466,13 @@ function initPopup() {
   });
 
   // ── Clipboard ────────────────────────────────────────────────────────────
-  /** Clipboard API is blocked by Permissions Policy in some extension contexts; execCommand fallback works with user gesture. */
+  /** Skips navigator.clipboard when Permissions Policy blocks it (avoids console violations); execCommand works with user gesture. */
   async function copyTextToClipboard(text) {
     const payload = text ?? '';
+    const policy = document.permissionsPolicy || document.featurePolicy;
+    const clipboardAllowed = !policy?.allowsFeature || policy.allowsFeature('clipboard-write');
     try {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      if (clipboardAllowed && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
         await navigator.clipboard.writeText(payload);
         return 'clipboard-api';
       }

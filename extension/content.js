@@ -7,6 +7,9 @@ if (window.__pendoValidateInjected) {
 
   const IFRAME_ID = 'pendo-validate-overlay-iframe';
 
+  // Panel left open across an extension reload is a dead iframe — drop it so one toolbar click opens a fresh panel.
+  document.getElementById(IFRAME_ID)?.remove();
+
   // Default panel size — matches the redesign tokens (also clamped by min/max below).
   const DEFAULT_WIDTH = 440;
   const DEFAULT_HEIGHT = 660;
@@ -38,7 +41,12 @@ if (window.__pendoValidateInjected) {
   }
 
   // ── postMessage handler (messages from inside the iframe) ──────────────────
-  window.addEventListener('message', (event) => {
+  function onWindowMessage(event) {
+    // An orphaned content script survives extension reload; chrome.runtime then throws on use.
+    if (!chrome.runtime?.id) {
+      window.removeEventListener('message', onWindowMessage);
+      return;
+    }
     const iframe = document.getElementById(IFRAME_ID);
     if (!iframe || event.source !== iframe.contentWindow) return;
 
@@ -68,12 +76,14 @@ if (window.__pendoValidateInjected) {
         } catch (_) { /* iframe navigated away */ }
       });
     }
-  });
+  }
+  window.addEventListener('message', onWindowMessage);
 
   // ── Overlay lifecycle ──────────────────────────────────────────────────────
   function createOverlay() {
     const iframe = document.createElement('iframe');
     iframe.id  = IFRAME_ID;
+    iframe.allow = 'clipboard-write';
     iframe.src = chrome.runtime.getURL('popup.html');
     const left = Math.max(0, window.innerWidth - DEFAULT_WIDTH - 20);
     iframe.style.cssText = [

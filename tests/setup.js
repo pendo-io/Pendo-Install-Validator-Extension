@@ -33,6 +33,7 @@ global.chrome = {
     getProfileUserInfo: vi.fn((_opts, cb) => cb({ email: '', id: '' })),
   },
   runtime: {
+    id: 'test-ext',
     getURL: vi.fn((path) => `chrome-extension://test-ext/${path}`),
     onMessage: { addListener: vi.fn() },
     sendMessage: vi.fn(),

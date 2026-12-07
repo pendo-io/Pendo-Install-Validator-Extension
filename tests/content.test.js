@@ -1,5 +1,41 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { JSDOM } from 'jsdom'
 import { clampDragPosition, clampDragDelta, clampResizeSize, enableDebuggingInPage } from './helpers.js'
+
+const contentJs = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), '..', 'extension', 'content.js'),
+  'utf8',
+)
+
+function bootContentPage({ runtimeId = 'test-ext', staleOverlay = false } = {}) {
+  const dom = new JSDOM('<!DOCTYPE html><html><head></head><body></body></html>', {
+    url: 'https://app.example.com/',
+    runScripts: 'outside-only',
+  })
+  const { window } = dom
+  Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true })
+  Object.defineProperty(window, 'innerHeight', { value: 768, configurable: true })
+  if (staleOverlay) {
+    const stale = window.document.createElement('iframe')
+    stale.id = 'pendo-validate-overlay-iframe'
+    window.document.documentElement.appendChild(stale)
+  }
+  chrome.runtime.id = runtimeId
+  chrome.runtime.getURL.mockImplementation((path) => `chrome-extension://${runtimeId}/${path}`)
+  chrome.runtime.sendMessage.mockImplementation((_msg, cb) => {
+    if (typeof cb === 'function') cb({ reopen: false })
+  })
+  let onMessage
+  chrome.runtime.onMessage.addListener.mockImplementation((fn) => {
+    onMessage = fn
+  })
+  window.chrome = global.chrome
+  window.eval(contentJs)
+  return { window, dom, onMessage }
+}
 
 // ── Drag clamping ─────────────────────────────────────────────────────────────
 
@@ -203,6 +239,48 @@ describe('enableDebuggingInPage', () => {
     const result = enableDebuggingInPage()
     expect(result.ok).toBe(false)
     expect(result.reason).toBe('not-leader')
+  })
+})
+
+// ── content.js overlay (loads real extension/content.js) ─────────────────────
+
+describe('content.js overlay', () => {
+  afterEach(() => {
+    chrome.runtime.id = 'test-ext'
+  })
+
+  it('creates iframe with clipboard-write allow on toggle', () => {
+    const { window, onMessage } = bootContentPage()
+    onMessage({ type: 'pendo-validate-toggle' })
+    const iframe = window.document.getElementById('pendo-validate-overlay-iframe')
+    expect(iframe).toBeTruthy()
+    expect(iframe.allow).toBe('clipboard-write')
+  })
+
+  it('removes stale overlay iframe on fresh content script init', () => {
+    const { window } = bootContentPage({ staleOverlay: true })
+    expect(window.document.getElementById('pendo-validate-overlay-iframe')).toBeNull()
+  })
+
+  it('orphaned postMessage handler avoids chrome.runtime.sendMessage', () => {
+    const { window, onMessage } = bootContentPage()
+    onMessage({ type: 'pendo-validate-toggle' })
+    const iframe = window.document.getElementById('pendo-validate-overlay-iframe')
+    const source = iframe.contentWindow
+    chrome.runtime.sendMessage.mockClear()
+    chrome.runtime.id = undefined
+    const dispatch = () => {
+      window.dispatchEvent(
+        new window.MessageEvent('message', {
+          data: { type: 'pendo-validate-request-host-tab-id' },
+          source,
+        }),
+      )
+    }
+    dispatch()
+    expect(chrome.runtime.sendMessage).not.toHaveBeenCalled()
+    dispatch()
+    expect(chrome.runtime.sendMessage).not.toHaveBeenCalled()
   })
 })
 
